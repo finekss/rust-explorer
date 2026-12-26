@@ -1,6 +1,8 @@
 # Rust Explorer
 
-This project made for fun using AI. For coding, I used QWEN 3.8 27B. If somebody want to continue and finish this "explorer.exe" you can try. I'm checking all pull requests, so you can send me for the review. And for people who don't understand what is this. This is an alternative for the Windows explorer which use RUST as core language. Good luck.
+This project made for fun using AI. For coding, I used QWEN 3.8 27B. If somebody want to continue and finish this "explorer.exe" you can try. I'm checking all pull requests, so you can send me for the review. And for people who don't understand what is this. This is an alternative for the Windows explorer which use RUST as core language. Good luck. 
+
+For now, this is just the foundation.
 
 Under is text by AI.
 
