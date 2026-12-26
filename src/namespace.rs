@@ -19,6 +19,24 @@ extern "system" {
     fn ILClone(id: H) -> H;
 }
 pub const THIS_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+pub fn icon_index(parsing: &str) -> Option<i32> {
+    unsafe {
+        let mut id = 0;
+        if SHParseDisplayName(wide(parsing).as_ptr(), 0, &mut id, 0, null_mut()) < 0 || id == 0 {
+            return None;
+        }
+        let mut info: SHFILEINFOW = std::mem::zeroed();
+        let ok = SHGetFileInfoW(
+            id as *const u16,
+            0,
+            &mut info,
+            std::mem::size_of_val(&info) as u32,
+            0x8 | 0x4000 | 1,
+        );
+        CoTaskMemFree(id as *mut c_void);
+        (ok != 0).then_some(info.iIcon)
+    }
+}
 pub fn parent(parsing: &str) -> Option<crate::model::Location> {
     unsafe {
         let mut id = 0;

@@ -56,6 +56,8 @@ pub struct Tree {
 }
 impl Tree {
     pub unsafe fn new(hwnd: H, owner: H) -> Self {
+        let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+        SendMessageW(hwnd, 0x111b, ((28 * dpi + 48) / 96) as WP, 0);
         let mut info: SHFILEINFOW = std::mem::zeroed();
         let size = std::mem::size_of_val(&info) as u32;
         let images = SHGetFileInfoW(
@@ -131,33 +133,63 @@ impl Tree {
         self.generation = self.generation.wrapping_add(1);
         self.nodes.clear();
         self.roots.clear();
-        self.home = self.add(-0x10000, "Home", Location::Home, self.folder_icon, false);
-        self.pc = self.add(
-            -0x10000,
-            "This PC",
-            Location::ThisPc,
-            self.folder_icon,
-            false,
-        );
-        self.roots.extend([self.home, self.pc]);
-        for (index, (name, p)) in known.iter().enumerate() {
-            let icon = self.icon(p);
-            self.add(
-                self.home,
-                name,
-                if index == 0 {
+        let home_icon = crate::namespace::icon_index("::{679F85CB-0220-4080-B29B-5540CC05AAB6}")
+            .unwrap_or(self.folder_icon);
+        self.home = self.add(-0x10000, "Home", Location::Home, home_icon, false);
+        self.roots.push(self.home);
+        if let Some(path) = std::env::var_os("OneDriveConsumer")
+            .or_else(|| std::env::var_os("OneDrive"))
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir())
+        {
+            let icon = self.icon(&path);
+            let label = if std::env::var_os("OneDriveConsumer").is_some() {
+                "OneDrive - Personal".to_string()
+            } else {
+                path.file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            let id = self.add(-0x10000, &label, Location::Dir(path), icon, true);
+            self.roots.push(id);
+        }
+        // Quick access entries are top-level items in the navigation pane.
+        for name in [
+            "Downloads",
+            "Pictures",
+            "Documents",
+            "Desktop",
+            "Music",
+            "Videos",
+        ] {
+            if let Some((_, p)) = known.iter().find(|(n, _)| n == name) {
+                let icon = self.icon(p);
+                let loc = if name == "Desktop" {
                     Location::Desktop
                 } else {
                     Location::Dir(p.clone())
-                },
-                icon,
-                true,
-            );
+                };
+                let id = self.add(-0x10000, name, loc, icon, true);
+                self.roots.push(id);
+            }
         }
         for p in pins {
             let icon = self.icon(p);
             let label = p.file_name().unwrap_or(p.as_os_str()).to_string_lossy();
-            self.add(self.home, &label, Location::Dir(p.clone()), icon, true);
+            let id = self.add(-0x10000, &label, Location::Dir(p.clone()), icon, true);
+            self.roots.push(id);
+        }
+        self.pc = self.add(
+            -0x10000,
+            "This PC",
+            Location::ThisPc,
+            crate::namespace::icon_index(crate::namespace::THIS_PC).unwrap_or(self.folder_icon),
+            true,
+        );
+        self.roots.push(self.pc);
+        if let Some(node) = self.nodes.get_mut(&self.pc) {
+            node.loaded = true;
         }
         for p in drives {
             let icon = self.icon(p);
@@ -178,12 +210,10 @@ impl Tree {
                 self.pc,
                 label,
                 Location::Shell(id.into()),
-                self.folder_icon,
+                crate::namespace::icon_index(id).unwrap_or(self.folder_icon),
                 true,
             );
         }
-        SendMessageW(self.hwnd, 0x1102, 2, self.home);
-        SendMessageW(self.hwnd, 0x1102, 2, self.pc);
         SendMessageW(self.hwnd, 0x0b, 1, 0);
     }
     pub fn location(&self, id: H) -> Option<Location> {
@@ -304,39 +334,12 @@ impl Tree {
             SendMessageW(self.hwnd, 0x110b, 9, id);
             return;
         }
-        let Some(path) = loc.base() else { return };
-        let mut candidates: Vec<(H, PathBuf)> = self
+        // Keep the navigation pane collapsed unless the user expands a node.
+        let id = self
             .nodes
             .iter()
-            .filter_map(|(&id, n)| match &n.location {
-                Location::Dir(p) if path.starts_with(p) => Some((id, p.clone())),
-                _ => None,
-            })
-            .collect();
-        candidates.sort_by_key(|(_, p)| std::cmp::Reverse(p.components().count()));
-        let Some((mut id, base)) = candidates.first().cloned() else {
-            return;
-        };
-        let mut current = base;
-        if let Ok(rest) = path.strip_prefix(&current) {
-            for component in rest.components() {
-                self.load(id);
-                if self.nodes.get(&id).is_some_and(|n| n.pending) {
-                    return;
-                }
-                SendMessageW(self.hwnd, 0x1102, 2, id);
-                current.push(component.as_os_str());
-                let next = self.nodes.iter().find_map(|(&k, n)| match &n.location {
-                    Location::Dir(p) if *p == current => Some(k),
-                    _ => None,
-                });
-                if let Some(n) = next {
-                    id = n;
-                } else {
-                    break;
-                }
-            }
-        }
+            .find_map(|(&id, n)| (&n.location == loc).then_some(id))
+            .unwrap_or(0);
         SendMessageW(self.hwnd, 0x110b, 9, id);
     }
 }

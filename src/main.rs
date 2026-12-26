@@ -4,6 +4,7 @@ mod change_notify;
 mod desktop;
 mod desktop_layout;
 mod drag;
+mod frame;
 mod grouping;
 mod list_data;
 mod model;
@@ -16,6 +17,7 @@ mod shell;
 mod taskbar;
 mod theme;
 mod thumb;
+mod tiles;
 mod transfer;
 mod tree;
 mod ui;
@@ -53,8 +55,15 @@ const ID_DELETE: usize = 115;
 const ID_VIEW: usize = 116;
 const ID_MORE: usize = 117;
 const ID_SORT_MENU: usize = 118;
+const ID_CREATE_MENU: usize = 119;
 const ID_DETAILS_TOOL: usize = 132;
+const ID_STATUS_DETAILS: usize = 133;
+const ID_STATUS_ICONS: usize = 134;
 const ID_RESTORE_SESSION: usize = 248;
+const ID_BACKGROUND_SHELL: usize = 249;
+const ID_SORT_ASC: usize = 250;
+const ID_TILES: usize = 251;
+const ID_CONTENT: usize = 252;
 const ID_ADDRESS: usize = 120;
 const ID_SEARCH: usize = 121;
 const ID_ADDRESS_MODE: usize = 299;
@@ -83,6 +92,8 @@ const ID_DETAILS_PANE: usize = 221;
 const ID_OPEN: usize = 222;
 const ID_SHELL_MENU: usize = 223;
 const ID_COPY_PATH: usize = 224;
+const ID_OPEN_TAB: usize = 253;
+const ID_OPEN_WINDOW: usize = 254;
 const ID_SORT_DATE: usize = 230;
 const ID_SORT_TYPE: usize = 231;
 const ID_SORT_SIZE: usize = 232;
@@ -118,6 +129,7 @@ struct App {
     address_editing: bool,
     search: H,
     status: H,
+    status_views: [H; 2],
     font: H,
     nav: Vec<H>,
     commands: Vec<H>,
@@ -336,6 +348,8 @@ impl App {
             self.address_fill,
             self.search,
             self.status,
+            self.status_views[0],
+            self.status_views[1],
         ]
         .into_iter()
         .chain(self.nav.iter().copied())
@@ -377,6 +391,7 @@ impl App {
             address_editing: false,
             search: 0,
             status: 0,
+            status_views: [0; 2],
             font: 0,
             nav: vec![],
             commands: vec![],
@@ -446,6 +461,7 @@ impl App {
             0,
         );
         SetWindowTheme(self.tabs_ui, wide("").as_ptr(), wide("").as_ptr());
+        ui::attach_tabs(self.tabs_ui);
         self.tab_new = child(
             self.hwnd,
             "BUTTON",
@@ -460,6 +476,7 @@ impl App {
             0x00010000 | 0x000b,
             ID_TABCLOSE,
         );
+        SetWindowPos(self.tab_close, 0, 0, 0, 0, 0, 0x13);
         for (label, id) in [
             ("←", ID_BACK),
             ("→", ID_FORWARD),
@@ -508,7 +525,7 @@ impl App {
             null_mut(),
         );
         for (label, id) in [
-            ("New folder", ID_NEW),
+            ("New", ID_CREATE_MENU),
             ("Cut", ID_CUT),
             ("Copy", ID_COPY),
             ("Paste", ID_PASTE),
@@ -526,7 +543,7 @@ impl App {
             self.hwnd,
             "SysTreeView32",
             "",
-            0x0001 | 0x0020 | 0x1000 | 0x00010000 | 0x00400000,
+            0x0001 | 0x0020 | 0x1000 | 0x00010000,
             ID_SIDE,
         );
         self.list = CreateWindowExW(
@@ -551,6 +568,25 @@ impl App {
             null_mut(),
         );
         self.status = child(self.hwnd, "STATIC", "", 0, 0);
+        self.status_views = [
+            child(
+                self.hwnd,
+                "BUTTON",
+                "Details view",
+                0x000b | 0x10000,
+                ID_STATUS_DETAILS,
+            ),
+            child(
+                self.hwnd,
+                "BUTTON",
+                "Icons view",
+                0x000b | 0x10000,
+                ID_STATUS_ICONS,
+            ),
+        ];
+        for &h in &self.status_views {
+            SetWindowPos(h, 0, 0, 0, 0, 0, 0x13);
+        }
         self.preview_hwnd = child(
             self.hwnd,
             "STATIC",
@@ -654,8 +690,9 @@ impl App {
         let h = r.bottom;
         let pad = s(8);
         let count = self.tabs.len().max(1) as i32;
-        let tab_width = ((w - s(48)).max(s(60)) / count).clamp(s(60), s(220));
-        let tab_area = (tab_width * count + s(4)).min((w - s(40)).max(1));
+        let caption_space = s(146);
+        let tab_width = ((w - caption_space - s(40)).max(s(60)) / count).clamp(s(60), s(220));
+        let tab_area = (tab_width * count + s(4)).min((w - caption_space - s(36)).max(1));
         SendMessageW(
             self.tabs_ui,
             0x1329,
@@ -665,7 +702,7 @@ impl App {
         place(self.tabs_ui, 0, 0, tab_area, s(36));
         place(
             self.tab_new,
-            (tab_area + s(2)).min((w - s(34)).max(0)),
+            (tab_area + s(2)).min((w - caption_space - s(32)).max(0)),
             s(3),
             s(32),
             s(29),
@@ -747,7 +784,13 @@ impl App {
         } else {
             0
         };
-        place(self.side, pad, top, sidew, (h - top - bottom - pad).max(1));
+        place(
+            self.side,
+            pad + s(12),
+            top,
+            (sidew - s(12)).max(1),
+            (h - top - bottom - pad).max(1),
+        );
         place(
             self.list,
             sidew + 2 * pad,
@@ -785,6 +828,15 @@ impl App {
             }
         }
         place(self.status, pad, h - bottom, w - 2 * pad, bottom);
+        for (i, &button) in self.status_views.iter().enumerate() {
+            place(
+                button,
+                w - s(52) + i as i32 * s(24),
+                h - s(25),
+                s(23),
+                s(23),
+            );
+        }
     }
     fn loc(&self) -> Location {
         self.tabs[self.active].location().clone()
@@ -975,7 +1027,7 @@ impl App {
             self.tabs[self.active].ascending = view.ascending;
             self.tabs[self.active].group = view.group;
             self.tabs[self.active].icon_size = view.icon_size;
-            SendMessageW(self.list, 0x108e, view.mode as WP, 0);
+            SendMessageW(self.list, 0x108e, view.mode.min(4) as WP, 0);
         }
         if self.last_location.as_ref() == Some(&loc) && self.pending_select.is_empty() {
             self.pending_select = self
@@ -1217,7 +1269,12 @@ impl App {
             col.iSubItem = i as i32;
             SendMessageW(new_list, 0x1061, i, &mut col as *mut _ as LP);
         }
-        SendMessageW(new_list, 0x108e, self.tabs[self.active].view as WP, 0);
+        SendMessageW(
+            new_list,
+            0x108e,
+            self.tabs[self.active].view.min(4) as WP,
+            0,
+        );
         self.layout();
         if focused {
             SetFocus(new_list);
@@ -1226,16 +1283,23 @@ impl App {
     unsafe fn render(&mut self) {
         let grouped = !self.desktop_surface
             && self.tabs[self.active].group >= 0
-            && self.tabs[self.active].view != 3;
-        self.set_grouped_list(grouped);
+            && self.tabs[self.active].view < 3;
+        let tiles = !self.desktop_surface && self.tabs[self.active].view >= 4;
+        self.set_grouped_list(grouped || tiles);
+        if !self.desktop_surface {
+            SendMessageW(
+                self.list,
+                0x108e,
+                self.tabs[self.active].view.min(4) as WP,
+                0,
+            );
+        }
         model::sort(
             &mut self.items,
             self.tabs[self.active].sort_col,
             self.tabs[self.active].ascending,
         );
-        let groups = self
-            .grouped_list
-            .then(|| grouping::sort(&mut self.items, self.tabs[self.active].group));
+        let groups = grouped.then(|| grouping::sort(&mut self.items, self.tabs[self.active].group));
         SendMessageW(self.list, 0x0b, 0, 0);
         SendMessageW(self.list, 0x102f, 0, 0);
         let mut icons = std::collections::HashMap::<String, (i32, String)>::new();
@@ -1316,6 +1380,8 @@ impl App {
         }
         if self.desktop_surface {
             desktop_layout::populate(self.list, &self.items, &rows);
+        } else if tiles {
+            tiles::populate(self.list, &rows, self.tabs[self.active].view == 5);
         } else if let Some(groups) = &groups {
             grouping::populate(self.list, groups, &rows);
         }
@@ -1523,8 +1589,9 @@ impl App {
             } else {
                 label
             };
-            let width = (text.encode_utf16().count() as i32 * 7 + 14).clamp(28, 220);
+            let width = (text.encode_utf16().count() as i32 * 8 + 22).clamp(40, 240);
             let h = child(self.hwnd, "BUTTON", &text, 0x000b, CRUMB_FIRST + i);
+            SetWindowPos(h, 0, 0, 0, 0, 0, 0x13);
             SendMessageW(h, 0x30, self.font as WP, 1);
             if self.address_editing {
                 ShowWindow(h, 0);
@@ -1662,6 +1729,28 @@ impl App {
             return;
         }
     }
+    unsafe fn button_anchor(&self, id: usize) -> POINT {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetWindowRect(hwnd: H, rect: *mut RECT) -> i32;
+        }
+        let mut pt = POINT::default();
+        GetCursorPos(&mut pt);
+        if let Some(&button) = self
+            .commands
+            .iter()
+            .find(|&&h| GetWindowLongPtrW(h, -12) as usize == id)
+        {
+            let mut r = RECT::default();
+            if GetWindowRect(button, &mut r) != 0 {
+                pt = POINT {
+                    x: r.left,
+                    y: r.bottom + 2,
+                };
+            }
+        }
+        pt
+    }
     unsafe fn menu(&mut self, kind: MenuKind) {
         let mut popup = popup::Popup::new(self.hwnd);
         let menu = popup.root();
@@ -1670,6 +1759,9 @@ impl App {
         }
         let view = kind == MenuKind::View;
         let sorting = kind == MenuKind::Sort;
+        if sorting {
+            popup.plain(menu);
+        }
         let entries: Vec<(usize, &str)> = if view {
             vec![
                 (ID_EXTRA_ICONS, "Extra large icons"),
@@ -1678,7 +1770,8 @@ impl App {
                 (ID_SMALL, "Small icons"),
                 (ID_LIST, "List"),
                 (ID_DETAILS, "Details"),
-                (ID_HIDDEN, "Hidden items"),
+                (ID_TILES, "Tiles"),
+                (ID_CONTENT, "Content"),
                 (ID_PREVIEW, "Preview pane"),
                 (ID_DETAILS_PANE, "Details pane"),
             ]
@@ -1688,6 +1781,7 @@ impl App {
                 (ID_SORT_DATE, "Date modified"),
                 (ID_SORT_TYPE, "Type"),
                 (ID_SORT_SIZE, "Size"),
+                (ID_SORT_ASC, "Ascending"),
                 (ID_SORT_REVERSE, "Descending"),
             ]
         } else {
@@ -1707,12 +1801,16 @@ impl App {
                 (ID_SELECT, "Select all"),
             ]
         };
-        for (id, label) in entries {
+        for (index, (id, label)) in entries.into_iter().enumerate() {
+            if (view && index == 8) || (sorting && index == 4) {
+                popup.add(menu, 0x800, 0, "");
+            }
             let checked = (id == ID_HIDDEN && self.hidden)
                 || (id == ID_RESTORE_SESSION && self.session.restore)
                 || (id == ID_PREVIEW && self.show_preview)
                 || (id == ID_DETAILS_PANE && self.show_details)
                 || (id == ID_SORT_REVERSE && !self.tabs[self.active].ascending)
+                || (id == ID_SORT_ASC && self.tabs[self.active].ascending)
                 || (sorting
                     && matches!(
                         (id, self.tabs[self.active].sort_col),
@@ -1727,7 +1825,11 @@ impl App {
                 || (view
                     && matches!(
                         (id, self.tabs[self.active].view),
-                        (ID_DETAILS, 1) | (ID_SMALL, 2) | (ID_LIST, 3)
+                        (ID_DETAILS, 1)
+                            | (ID_SMALL, 2)
+                            | (ID_LIST, 3)
+                            | (ID_TILES, 4)
+                            | (ID_CONTENT, 5)
                     ));
             let label = if id == ID_PIN {
                 let path = self
@@ -1745,9 +1847,24 @@ impl App {
             };
             popup.add(menu, if checked { 8 } else { 0 }, id, label);
         }
+        if view {
+            popup.add(menu, 0x800, 0, "");
+            let show = CreatePopupMenu();
+            if show != 0 {
+                popup.plain(show);
+                popup.add(
+                    show,
+                    if self.hidden { 8 } else { 0 },
+                    ID_HIDDEN,
+                    "Hidden items",
+                );
+                popup.add(menu, 0x10, show as usize, "Show");
+            }
+        }
         if sorting {
             let group_menu = CreatePopupMenu();
             if group_menu != 0 {
+                popup.plain(group_menu);
                 for (id, label, mode) in [
                     (ID_GROUP_NONE, "None", -1),
                     (ID_GROUP_NAME, "Name", 0),
@@ -1770,9 +1887,12 @@ impl App {
                 popup.add(menu, 0x10, group_menu as usize, "Group by");
             }
         }
-        let mut pt = POINT::default();
-        GetCursorPos(&mut pt);
-        let id = TrackPopupMenu(menu, 0x100 | 2, pt.x, pt.y, 0, self.hwnd, null());
+        let pt = self.button_anchor(match kind {
+            MenuKind::View => ID_VIEW,
+            MenuKind::Sort => ID_SORT_MENU,
+            MenuKind::More => ID_MORE,
+        });
+        let id = popup.track(pt.x, pt.y);
         drop(popup);
         if id > 0 {
             self.command(id as usize);
@@ -1780,21 +1900,10 @@ impl App {
     }
     unsafe fn background_menu(&mut self, pt: POINT) {
         let mut popup = popup::Popup::new(self.hwnd);
+        popup.context();
         let menu = popup.root();
         if menu == 0 {
             return;
-        }
-        for (id, label) in [
-            (ID_NEW, "New folder"),
-            (ID_PASTE, "Paste"),
-            (ID_REFRESH, "Refresh"),
-            (ID_VIEW, "View"),
-            (ID_MORE, "More"),
-        ] {
-            if self.desktop_surface && matches!(id, ID_VIEW | ID_MORE) {
-                continue;
-            }
-            popup.add(menu, 0, id, label);
         }
         if self.desktop_surface {
             let view = CreatePopupMenu();
@@ -1817,11 +1926,150 @@ impl App {
                 popup.add(menu, 0x10, view as usize, "View");
             }
             popup.add(menu, 0x800, 0, "");
+            popup.add(menu, 0, ID_REFRESH, "Refresh");
+            popup.add(menu, 0, ID_NEW, "New folder");
+            popup.add(menu, 0x800, 0, "");
             popup.add(menu, 0, ID_DESKTOP_WINDOW, "Close desktop");
+        } else {
+            let view = CreatePopupMenu();
+            if view != 0 {
+                for (id, label) in [
+                    (ID_EXTRA_ICONS, "Extra large icons"),
+                    (ID_ICONS, "Large icons"),
+                    (ID_MEDIUM_ICONS, "Medium icons"),
+                    (ID_SMALL, "Small icons"),
+                    (ID_LIST, "List"),
+                    (ID_DETAILS, "Details"),
+                    (ID_TILES, "Tiles"),
+                    (ID_CONTENT, "Content"),
+                ] {
+                    let checked = matches!(
+                        (
+                            id,
+                            self.tabs[self.active].view,
+                            self.tabs[self.active].icon_size
+                        ),
+                        (ID_EXTRA_ICONS, 0, 256)
+                            | (ID_ICONS, 0, 96)
+                            | (ID_MEDIUM_ICONS, 0, 48)
+                            | (ID_SMALL, 2, _)
+                            | (ID_LIST, 3, _)
+                            | (ID_DETAILS, 1, _)
+                            | (ID_TILES, 4, _)
+                            | (ID_CONTENT, 5, _)
+                    );
+                    popup.add(view, if checked { 8 } else { 0 }, id, label);
+                }
+                popup.add(view, 0x800, 0, "");
+                popup.add(
+                    view,
+                    if self.show_preview { 8 } else { 0 },
+                    ID_PREVIEW,
+                    "Preview pane",
+                );
+                popup.add(
+                    view,
+                    if self.show_details { 8 } else { 0 },
+                    ID_DETAILS_PANE,
+                    "Details pane",
+                );
+                popup.add(menu, 0x10, view as usize, "View");
+            }
+            let sort = CreatePopupMenu();
+            if sort != 0 {
+                popup.plain(sort);
+                for (id, label, col) in [
+                    (ID_SORT, "Name", 0),
+                    (ID_SORT_DATE, "Date modified", 1),
+                    (ID_SORT_TYPE, "Type", 2),
+                    (ID_SORT_SIZE, "Size", 3),
+                ] {
+                    popup.add(
+                        sort,
+                        if self.tabs[self.active].sort_col == col {
+                            8
+                        } else {
+                            0
+                        },
+                        id,
+                        label,
+                    );
+                }
+                popup.add(sort, 0x800, 0, "");
+                popup.add(
+                    sort,
+                    if self.tabs[self.active].ascending {
+                        8
+                    } else {
+                        0
+                    },
+                    ID_SORT_ASC,
+                    "Ascending",
+                );
+                popup.add(
+                    sort,
+                    if !self.tabs[self.active].ascending {
+                        8
+                    } else {
+                        0
+                    },
+                    ID_SORT_REVERSE,
+                    "Descending",
+                );
+                popup.add(menu, 0x10, sort as usize, "Sort");
+            }
+            let group = CreatePopupMenu();
+            if group != 0 {
+                popup.plain(group);
+                for (id, label, mode) in [
+                    (ID_GROUP_NONE, "None", -1),
+                    (ID_GROUP_NAME, "Name", 0),
+                    (ID_GROUP_DATE, "Date modified", 1),
+                    (ID_GROUP_TYPE, "Type", 2),
+                    (ID_GROUP_SIZE, "Size", 3),
+                ] {
+                    popup.add(
+                        group,
+                        if self.tabs[self.active].group == mode {
+                            8
+                        } else {
+                            0
+                        },
+                        id,
+                        label,
+                    );
+                }
+                popup.add(menu, 0x10, group as usize, "Group by");
+            }
+            popup.add(menu, 0x800, 0, "");
+            popup.add(menu, 0, ID_REFRESH, "Refresh");
+            popup.add(
+                menu,
+                if shell::can_paste() { 0 } else { 1 },
+                ID_PASTE,
+                "Paste",
+            );
+            let new = CreatePopupMenu();
+            if new != 0 {
+                popup.add(new, 0, ID_NEW, "New folder");
+                popup.add(menu, 0x10, new as usize, "New");
+            }
+            popup.add(menu, 0x800, 0, "");
+            popup.add(menu, 0, ID_BACKGROUND_SHELL, "Show more options");
         }
-        let id = TrackPopupMenu(menu, 0x100 | 2, pt.x, pt.y, 0, self.hwnd, null());
+        let id = popup.track(pt.x, pt.y);
         drop(popup);
-        if id > 0 {
+        if id == ID_BACKGROUND_SHELL as i32 {
+            let parsing = match self.loc() {
+                Location::Dir(p) | Location::Search(p, _) => Some(shell::path_w(&p)),
+                Location::ThisPc => Some(wide(namespace::THIS_PC)),
+                Location::Shell(p) => Some(wide(&p)),
+                _ => None,
+            };
+            if !shell::background_menu(self.hwnd, parsing.as_deref(), pt) {
+                self.error("The system folder menu is unavailable.");
+            }
+        } else if id > 0 {
             self.command(id as usize);
         }
     }
@@ -1858,24 +2106,44 @@ impl App {
         }
         let paths = self.selected();
         let mut popup = popup::Popup::new(self.hwnd);
+        popup.context();
         let menu = popup.root();
         if menu == 0 {
             return;
         }
-        for (id, label) in [
-            (ID_OPEN, "Open"),
-            (ID_CUT, "Cut"),
-            (ID_COPY, "Copy"),
-            (ID_RENAME, "Rename"),
-            (ID_DELETE, "Delete"),
-            (ID_COPY_PATH, "Copy as path"),
-        ] {
-            popup.add(menu, if id == ID_OPEN { 0x1000 } else { 0 }, id, label);
-        }
+        popup.toolbar(
+            menu,
+            &[
+                (ID_CUT, "Cut", !paths.is_empty()),
+                (ID_COPY, "Copy", !paths.is_empty()),
+                (ID_RENAME, "Rename", paths.len() == 1),
+                (ID_DELETE, "Delete", !paths.is_empty()),
+            ],
+        );
         popup.add(menu, 0x800, 0, "");
+        popup.add(menu, 0x1000, ID_OPEN, "Open");
+        let selected = self.selected_indices();
+        if selected.len() == 1 && self.items[selected[0]].dir && !self.desktop_surface {
+            popup.folder_icon();
+            popup.add(menu, 0, ID_OPEN_TAB, "Open in new tab");
+            popup.add(menu, 0, ID_OPEN_WINDOW, "Open in new window");
+            let pinned = self.pinned.contains(&self.items[selected[0]].path);
+            popup.add(
+                menu,
+                0,
+                ID_PIN,
+                if pinned {
+                    "Unpin from Quick access"
+                } else {
+                    "Pin to Quick access"
+                },
+            );
+        }
+        popup.add(menu, 0, ID_COPY_PATH, "Copy as path");
         popup.add(menu, 0, ID_PROPS, "Properties");
+        popup.add(menu, 0x800, 0, "");
         popup.add(menu, 0, ID_SHELL_MENU, "Show more options");
-        let id = TrackPopupMenu(menu, 0x100 | 2, pt.x, pt.y, 0, self.hwnd, null());
+        let id = popup.track(pt.x, pt.y);
         drop(popup);
         if id == ID_SHELL_MENU as i32 {
             if !shell::context_menu(self.hwnd, &paths, pt) {
@@ -1910,6 +2178,19 @@ impl App {
                 }
             }
             ID_REFRESH => self.reload(),
+            ID_CREATE_MENU => {
+                let mut popup = popup::Popup::new(self.hwnd);
+                let menu = popup.root();
+                popup.add(menu, 0, ID_NEW, "New folder");
+                let pt = self.button_anchor(ID_CREATE_MENU);
+                let id = popup.track(pt.x, pt.y);
+                drop(popup);
+                if id == ID_NEW as i32 {
+                    self.command(ID_NEW);
+                }
+            }
+            ID_STATUS_DETAILS => self.command(ID_DETAILS),
+            ID_STATUS_ICONS => self.command(ID_ICONS),
             ID_NEW => {
                 if let Location::Shell(p) = self.loc() {
                     if let Err(e) = shell::new_folder(self.hwnd, Path::new(&p), "New folder") {
@@ -1973,10 +2254,13 @@ impl App {
             ID_VIEW => self.menu(MenuKind::View),
             ID_SORT_MENU => self.menu(MenuKind::Sort),
             ID_MORE => self.menu(MenuKind::More),
-            ID_DETAILS | ID_LIST | ID_ICONS | ID_SMALL | ID_MEDIUM_ICONS | ID_EXTRA_ICONS => {
+            ID_DETAILS | ID_LIST | ID_ICONS | ID_SMALL | ID_MEDIUM_ICONS | ID_EXTRA_ICONS
+            | ID_TILES | ID_CONTENT => {
                 let view = match id {
                     ID_DETAILS => 1,
                     ID_LIST => 3,
+                    ID_TILES => 4,
+                    ID_CONTENT => 5,
                     ID_ICONS | ID_MEDIUM_ICONS | ID_EXTRA_ICONS => 0,
                     _ => 2,
                 };
@@ -1988,10 +2272,10 @@ impl App {
                         _ => 96,
                     };
                 }
-                if view == 3 {
+                if view >= 3 {
                     self.tabs[self.active].group = -1;
                 }
-                SendMessageW(self.list, 0x108e, view as WP, 0);
+                SendMessageW(self.list, 0x108e, view.min(4) as WP, 0);
                 theme::attach_header(self.list);
                 self.save_view_and_render();
             }
@@ -2003,7 +2287,7 @@ impl App {
                     ID_GROUP_SIZE => 3,
                     _ => -1,
                 };
-                if self.tabs[self.active].view == 3 {
+                if self.tabs[self.active].view >= 3 {
                     self.tabs[self.active].view = 1;
                 }
                 self.save_view_and_render();
@@ -2061,6 +2345,39 @@ impl App {
                 }
             }
             ID_OPEN => self.open_selected(),
+            ID_OPEN_TAB | ID_OPEN_WINDOW => {
+                let selected = self.selected_indices();
+                if selected.len() == 1 {
+                    let item = &self.items[selected[0]];
+                    if item.dir {
+                        let loc = if item.path.is_dir() {
+                            Location::Dir(item.path.clone())
+                        } else if let Some(id) = &item.shell_id {
+                            namespace::location(id)
+                        } else {
+                            Location::Dir(item.path.clone())
+                        };
+                        if id == ID_OPEN_TAB {
+                            self.tabs.push(Tab::new(loc));
+                            self.active = self.tabs.len() - 1;
+                            self.reload();
+                        } else if let Ok(exe) = std::env::current_exe() {
+                            match loc {
+                                Location::Dir(p) => {
+                                    let _ = std::process::Command::new(exe).arg(p).spawn();
+                                }
+                                Location::Shell(s) => {
+                                    let _ = std::process::Command::new(exe)
+                                        .arg("--shell")
+                                        .arg(s)
+                                        .spawn();
+                                }
+                                _ => (),
+                            }
+                        }
+                    }
+                }
+            }
             ID_COPY_PATH => {
                 let text = self
                     .selected()
@@ -2089,8 +2406,8 @@ impl App {
                 self.tabs[self.active].ascending = true;
                 self.save_view_and_render();
             }
-            ID_SORT_REVERSE => {
-                self.tabs[self.active].ascending = !self.tabs[self.active].ascending;
+            ID_SORT_ASC | ID_SORT_REVERSE => {
+                self.tabs[self.active].ascending = id == ID_SORT_ASC;
                 self.save_view_and_render();
             }
             ID_DESKTOP_ARRANGE if self.desktop_surface => {
@@ -2183,7 +2500,12 @@ impl App {
             let i = SendMessageW(self.tabs_ui, 0x130b, 0, 0);
             if i >= 0 && (i as usize) < self.tabs.len() {
                 self.active = i as usize;
-                SendMessageW(self.list, 0x108e, self.tabs[self.active].view as WP, 0);
+                SendMessageW(
+                    self.list,
+                    0x108e,
+                    self.tabs[self.active].view.min(4) as WP,
+                    0,
+                );
                 self.reload();
             }
             return Some(0);
@@ -2333,6 +2655,9 @@ impl App {
     }
 }
 unsafe extern "system" fn wndproc(h: H, m: u32, w: WP, l: LP) -> LRESULT {
+    if let Some(result) = frame::message(h, m, w, l) {
+        return result;
+    }
     if m == 0x8008 {
         if change_notify::consume(w, l) {
             PostMessageW(h, 0x8009, 0, 0);
@@ -2343,11 +2668,17 @@ unsafe extern "system" fn wndproc(h: H, m: u32, w: WP, l: LP) -> LRESULT {
         list_data::display(l);
         return 0;
     }
-    if m == 0x002c && popup::measure(l) {
-        return 1;
-    }
-    if m == 0x002b && popup::draw(l) {
-        return 1;
+    if m == WM_NOTIFY && l != 0 {
+        let hdr = &*(l as *const NMHDR);
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetDlgItem(hwnd: H, id: i32) -> H;
+        }
+        if hdr.code as i32 == -12 && hdr.hwndFrom == GetDlgItem(h, ID_SIDE as i32) {
+            if let Some(result) = theme::tree_draw(l) {
+                return result;
+            }
+        }
     }
     if m == 0x002b && ui::draw(l) {
         return 1;
@@ -2538,6 +2869,7 @@ fn main() {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
         let shell_host = args.first().is_some_and(|s| s == "--shell-host");
         let desktop_mode = shell_host || args.first().is_some_and(|s| s == "--desktop");
+        frame::enable(!desktop_mode);
         InitCommonControlsEx(&INITCOMMONCONTROLSEX {
             dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
             dwICC: 0x1 | 0x2 | 0x4 | 0x20 | 0x4000,
@@ -2595,6 +2927,9 @@ fn main() {
         );
         if h == 0 {
             return;
+        }
+        if !desktop_mode {
+            SetWindowPos(h, 0, 0, 0, 0, 0, 0x37);
         }
         ui::init(h);
         let app = Box::new(RefCell::new(App::new(h)));

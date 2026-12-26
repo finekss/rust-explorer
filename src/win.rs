@@ -206,6 +206,7 @@ extern "system" {
     pub fn TrackPopupMenu(h: H, f: u32, x: i32, y: i32, r: i32, owner: H, rect: *const RECT)
         -> i32;
     pub fn OpenClipboard(h: H) -> i32;
+    pub fn IsClipboardFormatAvailable(format: u32) -> i32;
     pub fn CloseClipboard() -> i32;
     pub fn EmptyClipboard() -> i32;
     pub fn SetClipboardData(f: u32, h: H) -> H;

@@ -127,6 +127,14 @@ unsafe fn read_palette() -> Palette {
 pub fn palette() -> Palette {
     STATE.with(|s| s.borrow().palette)
 }
+pub unsafe fn highlight_text() -> u32 {
+    let p = palette();
+    if p.high_contrast {
+        GetSysColor(14)
+    } else {
+        p.text
+    }
+}
 pub unsafe fn system_palette() -> Palette {
     let current = palette();
     if current.high_contrast {
@@ -309,8 +317,49 @@ unsafe extern "system" fn header_proc(
 pub unsafe fn tree(hwnd: H) {
     let p = palette();
     SetWindowTheme(hwnd, wide("Explorer").as_ptr(), null());
-    SendMessageW(hwnd, 0x111d, 0, p.chrome as LP);
+    SendMessageW(hwnd, 0x111d, 0, p.background as LP);
     SendMessageW(hwnd, 0x111e, 0, p.text as LP);
+}
+#[repr(C)]
+struct CustomDraw {
+    hdr: NMHDR,
+    stage: u32,
+    dc: H,
+    rect: RECT,
+    item: usize,
+    state: u32,
+    param: LP,
+}
+#[repr(C)]
+struct TreeDraw {
+    base: CustomDraw,
+    text: u32,
+    background: u32,
+    level: i32,
+}
+pub unsafe fn tree_draw(l: LP) -> Option<LRESULT> {
+    let d = &mut *(l as *mut TreeDraw);
+    match d.base.stage {
+        1 => Some(0x20),
+        0x10001 => {
+            let p = palette();
+            d.text = if p.high_contrast && d.base.state & (1 | 0x40) != 0 {
+                highlight_text()
+            } else {
+                p.text
+            };
+            d.background = if d.base.state & 1 != 0 {
+                p.pressed
+            } else if d.base.state & 0x40 != 0 {
+                p.hover
+            } else {
+                p.background
+            };
+            d.base.state &= !0x10;
+            Some(2)
+        }
+        _ => Some(0),
+    }
 }
 pub unsafe fn control_color(dc: H, field: bool) -> H {
     STATE.with(|s| {
@@ -364,6 +413,7 @@ pub unsafe fn erase(dc: H, hwnd: H) -> i32 {
         );
     }
     DeleteObject(border);
+    crate::frame::paint(hwnd, dc);
     result
 }
 pub unsafe fn shutdown() {

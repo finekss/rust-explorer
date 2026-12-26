@@ -552,7 +552,7 @@ unsafe fn taskbar_menu(s: &State, x: i32, y: i32) {
     popup.add(menu, 0, EXPLORER, "Open Rust Explorer");
     popup.add(menu, 0, 4, "Close Rust shell");
     SetForegroundWindow(s.hwnd);
-    let id = TrackPopupMenu(menu, 0x100 | 2 | 0x20, x, y, 0, s.hwnd, null());
+    let id = popup.track(x, y);
     PostMessageW(s.hwnd, 0, 0, 0);
     drop(popup);
     if id == EXPLORER as i32 {
@@ -587,15 +587,8 @@ unsafe fn task_overflow(s: &State) {
         popup.add(menu, 0, 1000 + i, &task.title);
     }
     SetForegroundWindow(s.hwnd);
-    let id = TrackPopupMenu(
-        menu,
-        0x100 | 2 | 0x20,
-        s.bar.rect.left,
-        s.bar.rect.top,
-        0,
-        s.hwnd,
-        null(),
-    );
+    popup.plain(menu);
+    let id = popup.track(s.bar.rect.left, s.bar.rect.top);
     PostMessageW(s.hwnd, 0, 0, 0);
     if id >= 1000 {
         if let Some(task) = s.tasks.get((id - 1000) as usize) {
@@ -666,12 +659,6 @@ unsafe fn click(s: &mut State, x: i32, y: i32) {
     InvalidateRect(s.hwnd, null(), 0);
 }
 unsafe extern "system" fn wndproc(hwnd: H, msg: u32, w: WP, l: LP) -> LRESULT {
-    if msg == 0x2c && popup::measure(l) {
-        return 1;
-    }
-    if msg == 0x2b && popup::draw(l) {
-        return 1;
-    }
     STATE.with(|state| {
         if let Ok(mut state) = state.try_borrow_mut() {
             if let Some(s) = state.as_mut().filter(|s| s.hwnd == hwnd) {

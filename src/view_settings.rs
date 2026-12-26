@@ -69,7 +69,7 @@ impl Views {
                     .and_then(|v| v.parse::<i32>().ok())
                     .filter(|v| matches!(v, 48 | 96 | 256))
                     .unwrap_or(96);
-                if !(0..=3).contains(&mode) || !(0..=3).contains(&column) {
+                if !(0..=5).contains(&mode) || !(0..=3).contains(&column) {
                     return None;
                 }
                 Some((
@@ -147,11 +147,13 @@ mod tests {
         let mut tab = Tab::new(Location::Dir("C:\\Example".into()));
         tab.group = 2;
         tab.icon_size = 256;
+        tab.view = 5;
         views.save(&tab);
         let restored = Views::load(Some(path.clone())).get(tab.location());
         let _ = std::fs::remove_file(path);
         assert_eq!(restored.group, 2);
         assert_eq!(restored.icon_size, 256);
+        assert_eq!(restored.mode, 5);
     }
     #[test]
     fn views_are_scoped_to_locations() {

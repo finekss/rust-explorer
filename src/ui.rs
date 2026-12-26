@@ -29,7 +29,95 @@ extern "system" {
     fn DrawFocusRect(dc: H, rect: *const RECT) -> i32;
     fn GetWindowRect(hwnd: H, rect: *mut RECT) -> i32;
 }
-thread_local! {static ICON_FONT:Cell<H>=const {Cell::new(0)};}
+thread_local! {
+    static ICON_FONT:Cell<H>=const {Cell::new(0)};
+    static TAB_ICON:Cell<H>=const {Cell::new(0)};
+}
+#[link(name = "user32")]
+extern "system" {
+    fn DrawIconEx(
+        dc: H,
+        x: i32,
+        y: i32,
+        icon: H,
+        w: i32,
+        h: i32,
+        step: u32,
+        brush: H,
+        flags: u32,
+    ) -> i32;
+    fn DestroyIcon(icon: H) -> i32;
+}
+type Subclass = unsafe extern "system" fn(H, u32, WP, LP, usize, usize) -> LRESULT;
+#[link(name = "comctl32")]
+extern "system" {
+    fn SetWindowSubclass(hwnd: H, proc: Subclass, id: usize, data: usize) -> i32;
+    fn DefSubclassProc(hwnd: H, msg: u32, w: WP, l: LP) -> LRESULT;
+    fn RemoveWindowSubclass(hwnd: H, proc: Subclass, id: usize) -> i32;
+}
+#[link(name = "user32")]
+extern "system" {
+    fn BeginPaint(hwnd: H, paint: *mut TabPaint) -> H;
+    fn EndPaint(hwnd: H, paint: *const TabPaint) -> i32;
+}
+#[repr(C)]
+struct TabPaint {
+    dc: H,
+    erase: i32,
+    rect: RECT,
+    restore: i32,
+    update: i32,
+    reserved: [u8; 32],
+}
+pub unsafe fn attach_tabs(hwnd: H) {
+    SetWindowSubclass(hwnd, tab_proc, 0x52545442, 0);
+}
+unsafe extern "system" fn tab_proc(
+    hwnd: H,
+    msg: u32,
+    w: WP,
+    l: LP,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    if msg == 0x0014 {
+        return 1;
+    }
+    if msg == 0x000f {
+        let mut paint: TabPaint = std::mem::zeroed();
+        let dc = BeginPaint(hwnd, &mut paint);
+        let mut bounds = RECT::default();
+        GetClientRect(hwnd, &mut bounds);
+        let brush = CreateSolidBrush(theme::palette().chrome);
+        FillRect(dc, &bounds, brush);
+        DeleteObject(brush);
+        let count = SendMessageW(hwnd, 0x1304, 0, 0).max(0);
+        let active = SendMessageW(hwnd, 0x130b, 0, 0);
+        for i in 0..count {
+            let mut rect = RECT::default();
+            if SendMessageW(hwnd, 0x130a, i as WP, &mut rect as *mut _ as LP) != 0 {
+                let d = DrawItem {
+                    ctl_type: 101,
+                    id: 0,
+                    item: i as u32,
+                    action: 1,
+                    state: if i == active { 1 } else { 0 },
+                    hwnd,
+                    dc,
+                    rect,
+                    data: 0,
+                };
+                draw_tab(&d);
+            }
+        }
+        EndPaint(hwnd, &paint);
+        return 0;
+    }
+    if msg == 0x0082 {
+        RemoveWindowSubclass(hwnd, tab_proc, id);
+    }
+    DefSubclassProc(hwnd, msg, w, l)
+}
 pub unsafe fn init(hwnd: H) {
     let dpi = GetDpiForWindow(hwnd).max(96) as i32;
     let f = CreateFontW(
@@ -49,6 +137,17 @@ pub unsafe fn init(hwnd: H) {
         wide("Segoe Fluent Icons").as_ptr(),
     );
     ICON_FONT.with(|c| c.set(f));
+    let mut info: SHFILEINFOW = std::mem::zeroed();
+    if SHGetFileInfoW(
+        wide("folder").as_ptr(),
+        0x10,
+        &mut info,
+        std::mem::size_of::<SHFILEINFOW>() as u32,
+        0x100 | 0x1 | 0x10,
+    ) != 0
+    {
+        TAB_ICON.with(|c| c.set(info.hIcon));
+    }
 }
 pub unsafe fn shutdown() {
     let f = ICON_FONT.with(Cell::get);
@@ -56,6 +155,11 @@ pub unsafe fn shutdown() {
         DeleteObject(f);
     }
     ICON_FONT.with(|c| c.set(0));
+    let icon = TAB_ICON.with(Cell::get);
+    if icon != 0 {
+        DestroyIcon(icon);
+    }
+    TAB_ICON.with(|c| c.set(0));
 }
 pub unsafe fn draw(l: LP) -> bool {
     if l == 0 {
@@ -66,7 +170,7 @@ pub unsafe fn draw(l: LP) -> bool {
         draw_tab(d);
         return true;
     }
-    if d.ctl_type != 4 || !matches!(d.id,101..=118|130..=132|299..=399) {
+    if d.ctl_type != 4 || !matches!(d.id,101..=119|130..=134|299..=399) {
         return false;
     }
     let mut r = d.rect;
@@ -115,16 +219,19 @@ pub unsafe fn draw(l: LP) -> bool {
         116 => Some("\u{e8a9}"),
         117 => Some("\u{e712}"),
         118 => Some("\u{e8cb}"),
+        119 => Some("\u{e710}"),
         130 => Some("\u{e710}"),
         131 => Some("\u{e8bb}"),
         132 => Some("\u{e8a9}"),
+        133 => Some("\u{e8fd}"),
+        134 => Some("\u{e80a}"),
         _ => None,
     };
     let font = SendMessageW(d.hwnd, 0x31, 0, 0);
     if let Some(g) = glyph {
         let icon = ICON_FONT.with(Cell::get);
         let old = SelectObject(dc, icon);
-        let with_text = matches!(d.id, 110 | 116 | 118 | 132);
+        let with_text = matches!(d.id, 110 | 116 | 118 | 119 | 132);
         if with_text {
             r.left += s(10);
             r.right = r.left + s(22);
@@ -137,6 +244,7 @@ pub unsafe fn draw(l: LP) -> bool {
             let label = match d.id {
                 110 => "New folder",
                 118 => "Sort ▾",
+                119 => "New ▾",
                 132 => "Details",
                 _ => "View ▾",
             };
@@ -205,7 +313,11 @@ unsafe fn draw_tab(d: &DrawItem) {
     r.right -= s(2);
     r.top += s(2);
     let brush = CreateSolidBrush(if d.state & 1 != 0 {
-        p.background
+        if p.dark {
+            0x002d2d2d
+        } else {
+            p.background
+        }
     } else {
         p.chrome
     });
@@ -233,13 +345,28 @@ unsafe fn draw_tab(d: &DrawItem) {
     let mut icon = r;
     icon.left += s(8);
     icon.right = icon.left + s(20);
-    DrawTextW(
-        d.dc,
-        wide("\u{e8b7}").as_ptr(),
-        -1,
-        &mut icon,
-        0x1 | 0x4 | 0x20,
-    );
+    let folder = TAB_ICON.with(Cell::get);
+    if folder != 0 {
+        DrawIconEx(
+            d.dc,
+            icon.left + s(2),
+            (icon.top + icon.bottom - s(16)) / 2,
+            folder,
+            s(16),
+            s(16),
+            0,
+            0,
+            3,
+        );
+    } else {
+        DrawTextW(
+            d.dc,
+            wide("\u{e8b7}").as_ptr(),
+            -1,
+            &mut icon,
+            0x1 | 0x4 | 0x20,
+        );
+    }
     SelectObject(d.dc, font);
     let mut label = r;
     label.left += s(33);

@@ -270,6 +270,14 @@ unsafe fn alloc_bytes(data: &[u8]) -> H {
     GlobalUnlock(h);
     h
 }
+pub fn can_paste() -> bool {
+    unsafe {
+        IsClipboardFormatAvailable(15) != 0
+            || IsClipboardFormatAvailable(RegisterClipboardFormatW(
+                wide("Shell IDList Array").as_ptr(),
+            )) != 0
+    }
+}
 pub fn clipboard_text(owner: H, text: &str) {
     let bytes: Vec<u8> = wide(text).into_iter().flat_map(u16::to_le_bytes).collect();
     unsafe {
@@ -375,6 +383,80 @@ pub unsafe fn menu_message(m: u32, w: WP, l: LP) -> Option<LRESULT> {
         None
     }
 }
+unsafe fn show_menu(owner: H, menu: H, pt: POINT) -> bool {
+    let qi: unsafe extern "system" fn(H, *const GUID, *mut H) -> i32 =
+        std::mem::transmute(slot(menu, 0));
+    let mut menu3 = 0;
+    qi(menu, &IID_MENU3, &mut menu3);
+    let popup = CreatePopupMenu();
+    let query: unsafe extern "system" fn(H, H, u32, u32, u32, u32) -> i32 =
+        std::mem::transmute(slot(menu, 3));
+    let flags = 4 | 0x10 | if GetKeyState(0x10) < 0 { 0x100 } else { 0 };
+    let mut ok = false;
+    if popup != 0 && query(menu, popup, 0, 1, 0x7fff, flags) >= 0 {
+        ACTIVE_MENU.with(|c| c.set(menu3));
+        let id = TrackPopupMenu(popup, 0x100 | 2, pt.x, pt.y, 0, owner, null());
+        ACTIVE_MENU.with(|c| c.set(0));
+        if id > 0 {
+            let info = CMINVOKECOMMANDINFO {
+                cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+                fMask: 0,
+                hwnd: owner,
+                lpVerb: (id as usize - 1) as *const u8,
+                lpParameters: null(),
+                lpDirectory: null(),
+                nShow: 1,
+                dwHotKey: 0,
+                hIcon: 0,
+            };
+            let invoke: unsafe extern "system" fn(H, *const CMINVOKECOMMANDINFO) -> i32 =
+                std::mem::transmute(slot(menu, 4));
+            invoke(menu, &info);
+        }
+        ok = true;
+    }
+    if popup != 0 {
+        DestroyMenu(popup);
+    }
+    release(menu3);
+    ok
+}
+pub fn background_menu(owner: H, parsing: Option<&[u16]>, pt: POINT) -> bool {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHGetDesktopFolder(folder: *mut H) -> i32;
+    }
+    unsafe {
+        let mut desktop = 0;
+        if SHGetDesktopFolder(&mut desktop) < 0 {
+            return false;
+        }
+        let mut folder = desktop;
+        if let Some(name) = parsing {
+            let mut id = 0;
+            if SHParseDisplayName(name.as_ptr(), 0, &mut id, 0, null_mut()) < 0 {
+                release(desktop);
+                return false;
+            }
+            let bind: unsafe extern "system" fn(H, H, H, *const GUID, *mut H) -> i32 =
+                std::mem::transmute(slot(desktop, 5));
+            let hr = bind(desktop, id, 0, &IID_FOLDER, &mut folder);
+            CoTaskMemFree(id as *mut c_void);
+            release(desktop);
+            if hr < 0 {
+                return false;
+            }
+        }
+        let create: unsafe extern "system" fn(H, H, *const GUID, *mut H) -> i32 =
+            std::mem::transmute(slot(folder, 8));
+        let mut menu = 0;
+        let hr = create(folder, owner, &IID_MENU, &mut menu);
+        let ok = hr >= 0 && menu != 0 && show_menu(owner, menu, pt);
+        release(menu);
+        release(folder);
+        ok
+    }
+}
 pub fn context_menu(owner: H, paths: &[PathBuf], pt: POINT) -> bool {
     unsafe {
         if paths.is_empty() {
@@ -423,42 +505,7 @@ pub fn context_menu(owner: H, paths: &[PathBuf], pt: POINT) -> bool {
                 &mut menu,
             ) >= 0
             {
-                let qi: unsafe extern "system" fn(H, *const GUID, *mut H) -> i32 =
-                    std::mem::transmute(slot(menu, 0));
-                let mut menu3 = 0;
-                qi(menu, &IID_MENU3, &mut menu3);
-                let popup = CreatePopupMenu();
-                let query: unsafe extern "system" fn(H, H, u32, u32, u32, u32) -> i32 =
-                    std::mem::transmute(slot(menu, 3));
-                let flags = 4 | 0x10 | if GetKeyState(0x10) < 0 { 0x100 } else { 0 };
-                if popup != 0 && query(menu, popup, 0, 1, 0x7fff, flags) >= 0 {
-                    ACTIVE_MENU.with(|c| c.set(menu3));
-                    let id = TrackPopupMenu(popup, 0x100 | 2, pt.x, pt.y, 0, owner, null());
-                    ACTIVE_MENU.with(|c| c.set(0));
-                    if id > 0 {
-                        let info = CMINVOKECOMMANDINFO {
-                            cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
-                            fMask: 0,
-                            hwnd: owner,
-                            lpVerb: (id as usize - 1) as *const u8,
-                            lpParameters: null(),
-                            lpDirectory: null(),
-                            nShow: 1,
-                            dwHotKey: 0,
-                            hIcon: 0,
-                        };
-                        let invoke: unsafe extern "system" fn(
-                            H,
-                            *const CMINVOKECOMMANDINFO,
-                        ) -> i32 = std::mem::transmute(slot(menu, 4));
-                        invoke(menu, &info);
-                    }
-                    ok = true;
-                }
-                if popup != 0 {
-                    DestroyMenu(popup);
-                }
-                release(menu3);
+                ok = show_menu(owner, menu, pt);
                 release(menu);
             }
             release(folder);

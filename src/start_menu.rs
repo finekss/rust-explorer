@@ -123,7 +123,7 @@ unsafe fn context_menu(hwnd: H, l: LP) {
         popup.add(menu, 0, 2, "Pin to Rust taskbar");
     }
     SetForegroundWindow(hwnd);
-    let id = TrackPopupMenu(menu, 0x100 | 2 | 0x20, point.x, point.y, 0, hwnd, null());
+    let id = popup.track(point.x, point.y);
     PostMessageW(hwnd, 0, 0, 0);
     drop(popup);
     match id {
@@ -144,12 +144,6 @@ unsafe fn context_menu(hwnd: H, l: LP) {
 }
 
 unsafe extern "system" fn wndproc(hwnd: H, msg: u32, w: WP, l: LP) -> LRESULT {
-    if msg == 0x2c && popup::measure(l) {
-        return 1;
-    }
-    if msg == 0x2b && popup::draw(l) {
-        return 1;
-    }
     match msg {
         0x007b | 0x8051 => {
             context_menu(hwnd, l);

@@ -4,10 +4,10 @@ Rust Explorer uses public Windows APIs and native controls. The following matrix
 
 | Area | Implementation | Limitations |
 |---|---|---|
-| Window | Native tabs, navigation, command buttons | Visual comparison across DPI settings is pending |
+| Window | Native tabs, integrated caption buttons, navigation, command buttons | Caption snapping and visual comparison across DPI settings remain unverified |
 | Address | Breadcrumbs and editable paths | Segment menus and full history are incomplete |
 | Navigation | Lazy Shell folder tree | Some system sections and tree updates are missing |
-| Views | Icons, list, details, grouping | Tiles and content views are missing |
+| Views | Icons, list, details, tiles, content, grouping | Tile and content layout and thumbnail behavior require interactive verification |
 | Sorting | Name, modified date, type, size | Localized ordering can differ from Explorer |
 | Folder settings | Saved view, size, grouping, sorting | Folder templates and extended columns are missing |
 | Shell | Desktop, This PC, network, libraries, Recycle Bin | Cloud providers and devices need testing |
@@ -18,10 +18,10 @@ Rust Explorer uses public Windows APIs and native controls. The following matrix
 | Operations | IFileOperation and system dialogs | Conflict, undo, and recovery scenarios need testing |
 | Clipboard | IDataObject | External providers need testing |
 | Drag and drop | Native OLE interfaces | Interactive cross-application testing is pending |
-| Context menus | App commands and IContextMenu | Modern menu and extension coverage are partial |
+| Context menus | Native themed popup windows, command menus, system IContextMenu fallback | Modern menu and extension coverage are partial |
 | Preview | System preview handlers and thumbnails | Depends on installed handlers |
 | Search | Shell search folder with filename fallback | Content search depends on Windows Search |
-| Appearance | System app and taskbar themes, high contrast palette, DPI scaling, themed popup menus | Interactive visual comparison remains pending |
+| Appearance | System app and taskbar themes, high contrast palette, DPI scaling, themed popup menus | Dark appearance was compared interactively; light, high contrast, accessibility and multiple DPI settings remain unverified |
 | Language | English application labels | Shell-provided names follow Windows language settings |
 
 ## Verification

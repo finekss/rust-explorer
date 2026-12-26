@@ -32,11 +32,13 @@ Build a native Rust file manager and Windows shell host that follows Windows 11 
 - [x] Session restoration and themed native popup menus
 - [x] Experimental shell host with taskbar, window switching, clock, and show desktop
 - [x] Searchable application launcher and persistent taskbar pins
+- [x] Integrated caption and tab layout, themed popup rendering, and native tile and content views
+- [x] Compared dark window and context menu appearance with the installed Windows Explorer
 
 ## Remaining
 
 - [ ] Compare actual window and menu screenshots at multiple DPI settings
-- [ ] Refine modern command and context menus
+- [ ] Complete modern command and context menus, including installed extension commands
 - [ ] Add folder templates, extended columns, and additional view types
 - [ ] Test conflicts, undo, recovery, cloud providers, and network locations
 - [ ] Verify desktop dragging and layout on multiple monitors
