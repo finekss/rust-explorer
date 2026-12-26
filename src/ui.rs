@@ -16,6 +16,7 @@ struct DrawItem {
 #[link(name = "gdi32")]
 extern "system" {
     fn CreateSolidBrush(color: u32) -> H;
+    fn CreatePen(style: i32, width: i32, color: u32) -> H;
     fn SelectObject(dc: H, obj: H) -> H;
     fn RoundRect(dc: H, l: i32, t: i32, r: i32, b: i32, ew: i32, eh: i32) -> i32;
     fn SetBkMode(dc: H, mode: i32) -> i32;
@@ -26,7 +27,6 @@ extern "system" {
     fn DrawTextW(dc: H, text: *const u16, n: i32, rect: *mut RECT, format: u32) -> i32;
     fn FillRect(dc: H, rect: *const RECT, brush: H) -> i32;
     fn DrawFocusRect(dc: H, rect: *const RECT) -> i32;
-    fn FrameRect(dc: H, rect: *const RECT, brush: H) -> i32;
     fn GetWindowRect(hwnd: H, rect: *mut RECT) -> i32;
 }
 thread_local! {static ICON_FONT:Cell<H>=const {Cell::new(0)};}
@@ -66,7 +66,7 @@ pub unsafe fn draw(l: LP) -> bool {
         draw_tab(d);
         return true;
     }
-    if d.ctl_type != 4 || !matches!(d.id,101..=118|130..=131|299..=399) {
+    if d.ctl_type != 4 || !matches!(d.id,101..=118|130..=132|299..=399) {
         return false;
     }
     let mut r = d.rect;
@@ -74,7 +74,7 @@ pub unsafe fn draw(l: LP) -> bool {
     let p = theme::palette();
     let dpi = GetDpiForWindow(d.hwnd).max(96) as i32;
     let s = |n: i32| n * dpi / 96;
-    let base = CreateSolidBrush(if d.id == 299 || (300..=399).contains(&d.id) {
+    let base = CreateSolidBrush(if (300..=399).contains(&d.id) {
         p.field
     } else {
         p.chrome
@@ -82,9 +82,7 @@ pub unsafe fn draw(l: LP) -> bool {
     FillRect(dc, &r, base);
     DeleteObject(base);
     if d.id == 299 {
-        let border = CreateSolidBrush(p.border);
-        FrameRect(dc, &r, border);
-        DeleteObject(border);
+        draw_field(dc, r, dpi, false);
         return true;
     }
     let mut pt = POINT::default();
@@ -102,7 +100,7 @@ pub unsafe fn draw(l: LP) -> bool {
         DeleteObject(brush);
     }
     SetBkMode(dc, 1);
-    SetTextColor(dc, p.text);
+    SetTextColor(dc, if d.state & 4 != 0 { p.muted } else { p.text });
     let glyph = match d.id {
         101 => Some("\u{e72b}"),
         102 => Some("\u{e72a}"),
@@ -119,13 +117,14 @@ pub unsafe fn draw(l: LP) -> bool {
         118 => Some("\u{e8cb}"),
         130 => Some("\u{e710}"),
         131 => Some("\u{e8bb}"),
+        132 => Some("\u{e8a9}"),
         _ => None,
     };
     let font = SendMessageW(d.hwnd, 0x31, 0, 0);
     if let Some(g) = glyph {
         let icon = ICON_FONT.with(Cell::get);
         let old = SelectObject(dc, icon);
-        let with_text = matches!(d.id, 110 | 116 | 118);
+        let with_text = matches!(d.id, 110 | 116 | 118 | 132);
         if with_text {
             r.left += s(10);
             r.right = r.left + s(22);
@@ -138,6 +137,7 @@ pub unsafe fn draw(l: LP) -> bool {
             let label = match d.id {
                 110 => "New folder",
                 118 => "Sort ▾",
+                132 => "Details",
                 _ => "View ▾",
             };
             DrawTextW(dc, wide(label).as_ptr(), -1, &mut t, 0x4 | 0x20 | 0x8000);
@@ -158,6 +158,39 @@ pub unsafe fn draw(l: LP) -> bool {
         DrawFocusRect(dc, &f);
     }
     true
+}
+
+pub unsafe fn draw_field(dc: H, r: RECT, dpi: i32, search: bool) {
+    let p = theme::palette();
+    let s = |n: i32| (n * dpi + 48) / 96;
+    let brush = CreateSolidBrush(p.field);
+    let pen = CreatePen(0, 1, p.border);
+    let old_brush = SelectObject(dc, brush);
+    // Frame the rounded field with a thin system-colored outline.
+    let old_pen = SelectObject(dc, pen);
+    RoundRect(dc, r.left, r.top, r.right, r.bottom, s(8), s(8));
+    SelectObject(dc, old_pen);
+    SelectObject(dc, old_brush);
+    DeleteObject(pen);
+    DeleteObject(brush);
+    if search {
+        SetBkMode(dc, 1);
+        SetTextColor(dc, p.muted);
+        let old = SelectObject(dc, ICON_FONT.with(Cell::get));
+        let mut icon = RECT {
+            left: r.right - s(30),
+            right: r.right - s(6),
+            ..r
+        };
+        DrawTextW(
+            dc,
+            wide("\u{e721}").as_ptr(),
+            -1,
+            &mut icon,
+            0x1 | 0x4 | 0x20,
+        );
+        SelectObject(dc, old);
+    }
 }
 
 unsafe fn draw_tab(d: &DrawItem) {

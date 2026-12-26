@@ -127,6 +127,28 @@ unsafe fn read_palette() -> Palette {
 pub fn palette() -> Palette {
     STATE.with(|s| s.borrow().palette)
 }
+pub unsafe fn system_palette() -> Palette {
+    let current = palette();
+    if current.high_contrast {
+        return current;
+    }
+    let mut light = 1u32;
+    let mut size = 4;
+    let status = RegGetValueW(
+        0x80000001u32 as i32 as H,
+        wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize").as_ptr(),
+        wide("SystemUsesLightTheme").as_ptr(),
+        0x10,
+        null_mut(),
+        &mut light as *mut _ as *mut c_void,
+        &mut size,
+    );
+    if status == 0 && light == 0 {
+        DARK
+    } else {
+        LIGHT
+    }
+}
 pub unsafe fn refresh() -> bool {
     let p = read_palette();
     STATE.with(|s| {
@@ -160,6 +182,129 @@ pub unsafe fn list(hwnd: H) {
     SendMessageW(hwnd, 0x1001, 0, p.background as LP);
     SendMessageW(hwnd, 0x1024, 0, p.text as LP);
     SendMessageW(hwnd, 0x1026, 0, p.background as LP);
+    attach_header(hwnd);
+}
+
+type Subclass = unsafe extern "system" fn(H, u32, WP, LP, usize, usize) -> LRESULT;
+#[link(name = "comctl32")]
+extern "system" {
+    fn SetWindowSubclass(hwnd: H, proc: Subclass, id: usize, data: usize) -> i32;
+    fn RemoveWindowSubclass(hwnd: H, proc: Subclass, id: usize) -> i32;
+    fn DefSubclassProc(hwnd: H, msg: u32, w: WP, l: LP) -> LRESULT;
+}
+#[repr(C)]
+struct Paint {
+    dc: H,
+    erase: i32,
+    rect: RECT,
+    restore: i32,
+    update: i32,
+    reserved: [u8; 32],
+}
+#[repr(C)]
+struct HeaderItem {
+    mask: u32,
+    width: i32,
+    text: *mut u16,
+    bitmap: H,
+    capacity: i32,
+    format: i32,
+    param: LP,
+    image: i32,
+    order: i32,
+    ty: u32,
+    filter: *mut c_void,
+    state: u32,
+}
+#[link(name = "user32")]
+extern "system" {
+    fn BeginPaint(hwnd: H, paint: *mut Paint) -> H;
+    fn EndPaint(hwnd: H, paint: *const Paint) -> i32;
+    fn DrawTextW(dc: H, text: *const u16, length: i32, rect: *mut RECT, format: u32) -> i32;
+}
+#[link(name = "gdi32")]
+extern "system" {
+    fn SelectObject(dc: H, object: H) -> H;
+    fn SetBkMode(dc: H, mode: i32) -> i32;
+}
+pub unsafe fn attach_header(list: H) {
+    let header = SendMessageW(list, 0x101f, 0, 0);
+    if header != 0 {
+        SetWindowSubclass(header, header_proc, 0x52544844, 0);
+    }
+}
+unsafe fn paint_header(hwnd: H, dc: H) {
+    let p = palette();
+    let mut bounds = RECT::default();
+    GetClientRect(hwnd, &mut bounds);
+    let bg = CreateSolidBrush(p.background);
+    let border = CreateSolidBrush(p.border);
+    FillRect(dc, &bounds, bg);
+    let font = SendMessageW(hwnd, 0x31, 0, 0);
+    let old = if font != 0 { SelectObject(dc, font) } else { 0 };
+    SetBkMode(dc, 1);
+    SetTextColor(dc, p.text);
+    let count = SendMessageW(hwnd, 0x1200, 0, 0).max(0);
+    for i in 0..count {
+        let mut rect = RECT::default();
+        if SendMessageW(hwnd, 0x1207, i as WP, &mut rect as *mut _ as LP) == 0 {
+            continue;
+        }
+        let mut text = [0u16; 256];
+        let mut item: HeaderItem = std::mem::zeroed();
+        item.mask = 2;
+        item.text = text.as_mut_ptr();
+        item.capacity = text.len() as i32;
+        SendMessageW(hwnd, 0x120b, i as WP, &mut item as *mut _ as LP);
+        let line = RECT {
+            left: rect.right - 1,
+            top: rect.top + 5,
+            right: rect.right,
+            bottom: rect.bottom - 5,
+        };
+        FillRect(dc, &line, border);
+        rect.left += 6;
+        rect.right -= 4;
+        DrawTextW(dc, text.as_ptr(), -1, &mut rect, 0x4 | 0x20 | 0x8000);
+    }
+    if old != 0 {
+        SelectObject(dc, old);
+    }
+    DeleteObject(bg);
+    DeleteObject(border);
+}
+unsafe extern "system" fn header_proc(
+    hwnd: H,
+    msg: u32,
+    w: WP,
+    l: LP,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    let p = palette();
+    if p.dark && !p.high_contrast {
+        match msg {
+            0x000f => {
+                let mut paint: Paint = std::mem::zeroed();
+                let dc = BeginPaint(hwnd, &mut paint);
+                if dc != 0 {
+                    paint_header(hwnd, dc);
+                }
+                EndPaint(hwnd, &paint);
+                return 0;
+            }
+            0x0014 => return 1,
+            0x0318 if w != 0 => {
+                paint_header(hwnd, w as H);
+                return 1;
+            }
+            _ => (),
+        }
+    }
+    if msg == 0x0082 {
+        RemoveWindowSubclass(hwnd, header_proc, id);
+    }
+    DefSubclassProc(hwnd, msg, w, l)
 }
 pub unsafe fn tree(hwnd: H) {
     let p = palette();
@@ -179,7 +324,47 @@ pub unsafe fn control_color(dc: H, field: bool) -> H {
 pub unsafe fn erase(dc: H, hwnd: H) -> i32 {
     let mut rect = RECT::default();
     GetClientRect(hwnd, &mut rect);
-    STATE.with(|s| FillRect(dc, &rect, s.borrow().brushes[1]))
+    let result = STATE.with(|s| FillRect(dc, &rect, s.borrow().brushes[1]));
+    let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+    let scale = |n: i32| (n * dpi + 48) / 96;
+    let pad = scale(8);
+    let search_w = (rect.right / 4).clamp(scale(110), scale(240));
+    let search = RECT {
+        left: rect.right - search_w - pad,
+        top: scale(40),
+        right: rect.right - pad,
+        bottom: scale(72),
+    };
+    if search.left > 0 {
+        crate::ui::draw_field(dc, search, dpi, true);
+    }
+    let border = CreateSolidBrush(palette().border);
+    for y in [scale(76), scale(116)] {
+        FillRect(
+            dc,
+            &RECT {
+                left: 0,
+                top: y,
+                right: rect.right,
+                bottom: y + 1,
+            },
+            border,
+        );
+    }
+    for x in [scale(158), scale(348), scale(533)] {
+        FillRect(
+            dc,
+            &RECT {
+                left: x,
+                top: scale(84),
+                right: x + 1,
+                bottom: scale(106),
+            },
+            border,
+        );
+    }
+    DeleteObject(border);
+    result
 }
 pub unsafe fn shutdown() {
     STATE.with(|s| {

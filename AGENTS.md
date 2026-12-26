@@ -2,12 +2,12 @@
 
 ## Goal
 
-Build a native Rust file manager that follows Windows 11 Explorer behavior and appearance using public Windows interfaces. The separate desktop is opt-in. Do not claim full parity until it has been verified.
+Build a native Rust file manager and Windows shell host that follows Windows 11 Explorer behavior and appearance using public Windows interfaces. The host includes the desktop and taskbar. Do not claim full parity until it has been verified.
 
 ## Rules
 
 - Use Win32, COM, and documented Shell APIs. Keep WebView, HTML, and CSS out of the application.
-- Preserve user files and changes. Do not replace or restart the Windows shell.
+- Preserve user files and changes. Keep shell hosting opt-in and do not change the machine's shell configuration automatically.
 - Release COM, GDI, and window resources. Respect thread ownership.
 - Move slow I/O off the UI thread and cancel stale work.
 - Follow system themes, high contrast, DPI, keyboard navigation, and accessibility requirements.
@@ -29,6 +29,9 @@ Build a native Rust file manager that follows Windows 11 Explorer behavior and a
 - [x] Separate desktop with icon positions, grid alignment, and auto-arrange
 - [x] System theme detection and fixed desktop scrolling behavior
 - [x] Portable packaging and installer script
+- [x] Session restoration and themed native popup menus
+- [x] Experimental shell host with taskbar, window switching, clock, and show desktop
+- [x] Searchable application launcher and persistent taskbar pins
 
 ## Remaining
 
@@ -38,5 +41,9 @@ Build a native Rust file manager that follows Windows 11 Explorer behavior and a
 - [ ] Test conflicts, undo, recovery, cloud providers, and network locations
 - [ ] Verify desktop dragging and layout on multiple monitors
 - [ ] Verify high contrast, screen readers, keyboard access, and live theme changes
-- [ ] Add language selection and session restoration
+- [ ] Add language selection
+- [ ] Integrate notification area and system flyouts
+- [ ] Validate shell hosting in a separate Windows session and test recovery
+- [ ] Implement multi-monitor taskbars and desktop layout
+- [ ] Compare task grouping, jump lists, and shell startup behavior
 - [ ] Verify installer and portability on another machine

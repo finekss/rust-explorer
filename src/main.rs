@@ -8,9 +8,12 @@ mod grouping;
 mod list_data;
 mod model;
 mod namespace;
+mod popup;
 mod preview;
 mod search_folder;
+mod session;
 mod shell;
+mod taskbar;
 mod theme;
 mod thumb;
 mod transfer;
@@ -50,6 +53,8 @@ const ID_DELETE: usize = 115;
 const ID_VIEW: usize = 116;
 const ID_MORE: usize = 117;
 const ID_SORT_MENU: usize = 118;
+const ID_DETAILS_TOOL: usize = 132;
+const ID_RESTORE_SESSION: usize = 248;
 const ID_ADDRESS: usize = 120;
 const ID_SEARCH: usize = 121;
 const ID_ADDRESS_MODE: usize = 299;
@@ -128,6 +133,7 @@ struct App {
     cancel: Option<Arc<AtomicBool>>,
     searching: bool,
     desktop_surface: bool,
+    shell_host: bool,
     drag: Option<drag::DropTarget>,
     preview_hwnd: H,
     details_hwnd: H,
@@ -148,6 +154,7 @@ struct App {
     watch_rx: Option<(Receiver<Option<change_notify::Pidl>>, Arc<AtomicBool>)>,
     dir_watch: Option<change_notify::Registration>,
     grouped_list: bool,
+    session: session::Session,
 }
 fn profile() -> PathBuf {
     std::env::var_os("USERPROFILE")
@@ -282,6 +289,30 @@ unsafe fn place(h: H, x: i32, y: i32, w: i32, ht: i32) {
     MoveWindow(h, x, y, w.max(1), ht.max(1), 1);
 }
 impl App {
+    fn restore_tabs(&mut self) {
+        if self.session.restore && !self.session.locations.is_empty() {
+            self.tabs = self
+                .session
+                .locations
+                .iter()
+                .cloned()
+                .map(Tab::new)
+                .collect();
+            self.active = self.session.active.min(self.tabs.len() - 1);
+        }
+    }
+    fn persist_session(&self) {
+        if !self.desktop_surface {
+            session::save(
+                config_path()
+                    .map(|p| p.with_file_name("session.txt"))
+                    .as_deref(),
+                self.session.restore,
+                &self.tabs,
+                self.active,
+            );
+        }
+    }
     unsafe fn apply_theme(&self) {
         theme::frame(self.hwnd);
         theme::list(self.list);
@@ -361,6 +392,7 @@ impl App {
             cancel: None,
             searching: false,
             desktop_surface: false,
+            shell_host: false,
             drag: None,
             preview_hwnd: 0,
             details_hwnd: 0,
@@ -381,6 +413,11 @@ impl App {
             watch_rx: None,
             dir_watch: None,
             grouped_list: false,
+            session: session::load(
+                config_path()
+                    .map(|p| p.with_file_name("session.txt"))
+                    .as_deref(),
+            ),
         }
     }
     unsafe fn init(&mut self, desktop_mode: bool) {
@@ -433,7 +470,7 @@ impl App {
             self.nav.push(h);
         }
         self.address = CreateWindowExW(
-            0x200,
+            0,
             wide("EDIT").as_ptr(),
             wide("").as_ptr(),
             0x40000000 | 0x10000000 | 0x00010000 | 0x0080,
@@ -457,7 +494,7 @@ impl App {
         SetWindowPos(self.address_fill, 1, 0, 0, 0, 0, 0x13);
         ShowWindow(self.address, 0);
         self.search = CreateWindowExW(
-            0x200,
+            0,
             wide("EDIT").as_ptr(),
             wide("").as_ptr(),
             0x40000000 | 0x10000000 | 0x00010000 | 0x0080,
@@ -480,6 +517,7 @@ impl App {
             ("Sort ▾", ID_SORT_MENU),
             ("View ▾", ID_VIEW),
             ("More ▾", ID_MORE),
+            ("Details", ID_DETAILS_TOOL),
         ] {
             self.commands
                 .push(child(self.hwnd, "BUTTON", label, 0x00010000 | 0x000b, id));
@@ -498,7 +536,6 @@ impl App {
             0x40000000
                 | 0x10000000
                 | 0x00010000
-                | 0x00800000
                 | 0x0008
                 | 0x0040
                 | 0x0200
@@ -603,7 +640,12 @@ impl App {
         let mut r = RECT::default();
         GetClientRect(self.hwnd, &mut r);
         if self.desktop_surface {
-            place(self.list, 0, 0, r.right, r.bottom);
+            let reserved = if self.shell_host {
+                taskbar::reserved_height()
+            } else {
+                0
+            };
+            place(self.list, 0, 0, r.right, r.bottom - reserved);
             return;
         }
         let dpi = GetDpiForWindow(self.hwnd).max(96) as i32;
@@ -656,7 +698,13 @@ impl App {
         let x = pad + 4 * (bw + s(3)) + s(5);
         let search_w = (w / 4).clamp(s(110), s(240));
         let address_w = (w - x - search_w - 3 * pad).max(s(40));
-        place(self.address, x, y, address_w, nh);
+        place(
+            self.address,
+            x + s(8),
+            y + s(4),
+            address_w - s(16),
+            nh - s(8),
+        );
         place(self.address_fill, x, y, address_w, nh);
         let mut cx = x + s(3);
         let end = x + address_w - s(8);
@@ -674,13 +722,22 @@ impl App {
             ShowWindow(h, if self.address_editing { 0 } else { 5 });
             cx += bw;
         }
-        place(self.search, w - search_w - pad, y, search_w, nh);
-        let widths = [148, 36, 36, 36, 36, 36, 120, 80, 36];
+        place(
+            self.search,
+            w - search_w - pad + s(8),
+            y + s(4),
+            search_w - s(38),
+            nh - s(8),
+        );
+        let widths = [148, 36, 36, 36, 36, 36, 100, 80, 36];
         let mut x = pad;
         for (&b, &width) in self.commands.iter().zip(widths.iter()) {
             let bw = s(width);
             place(b, x, s(80), bw, s(30));
             x += bw + s(3);
+        }
+        if let Some(&details) = self.commands.last() {
+            place(details, (w - s(100) - pad).max(x), s(80), s(100), s(30));
         }
         let top = s(118);
         let bottom = s(27);
@@ -1055,6 +1112,22 @@ impl App {
         }
     }
     unsafe fn status_update(&self) {
+        #[link(name = "user32")]
+        extern "system" {
+            fn EnableWindow(hwnd: H, enable: i32) -> i32;
+        }
+        let selection_count = self.selected_indices().len();
+        for &button in &self.commands {
+            let id = GetWindowLongPtrW(button, -12) as usize;
+            if matches!(id, ID_CUT | ID_COPY | ID_RENAME | ID_DELETE) {
+                let enabled = if id == ID_RENAME {
+                    selection_count == 1
+                } else {
+                    selection_count > 0
+                };
+                EnableWindow(button, i32::from(enabled));
+            }
+        }
         if self.loading {
             self.status_text("Loading…");
             return;
@@ -1076,13 +1149,12 @@ impl App {
             return;
         }
         let new_list = CreateWindowExW(
-            0x200,
+            0,
             wide("SysListView32").as_ptr(),
             wide("").as_ptr(),
             0x40000000
                 | 0x10000000
                 | 0x00010000
-                | 0x00800000
                 | 0x0008
                 | 0x0040
                 | 0x0200
@@ -1591,7 +1663,8 @@ impl App {
         }
     }
     unsafe fn menu(&mut self, kind: MenuKind) {
-        let menu = CreatePopupMenu();
+        let mut popup = popup::Popup::new(self.hwnd);
+        let menu = popup.root();
         if menu == 0 {
             return;
         }
@@ -1628,6 +1701,7 @@ impl App {
                 (ID_NETWORK, "Network"),
                 (ID_LIBRARIES, "Libraries"),
                 (ID_DESKTOP_WINDOW, "Open separate desktop"),
+                (ID_RESTORE_SESSION, "Restore tabs on startup"),
                 (ID_PIN, "Pin folder"),
                 (ID_PROPS, "Properties"),
                 (ID_SELECT, "Select all"),
@@ -1635,6 +1709,7 @@ impl App {
         };
         for (id, label) in entries {
             let checked = (id == ID_HIDDEN && self.hidden)
+                || (id == ID_RESTORE_SESSION && self.session.restore)
                 || (id == ID_PREVIEW && self.show_preview)
                 || (id == ID_DETAILS_PANE && self.show_details)
                 || (id == ID_SORT_REVERSE && !self.tabs[self.active].ascending)
@@ -1668,7 +1743,7 @@ impl App {
             } else {
                 label
             };
-            AppendMenuW(menu, if checked { 8 } else { 0 }, id, wide(label).as_ptr());
+            popup.add(menu, if checked { 8 } else { 0 }, id, label);
         }
         if sorting {
             let group_menu = CreatePopupMenu();
@@ -1680,7 +1755,7 @@ impl App {
                     (ID_GROUP_TYPE, "Type", 2),
                     (ID_GROUP_SIZE, "Size", 3),
                 ] {
-                    AppendMenuW(
+                    popup.add(
                         group_menu,
                         if self.tabs[self.active].group == mode {
                             8
@@ -1688,23 +1763,24 @@ impl App {
                             0
                         },
                         id,
-                        wide(label).as_ptr(),
+                        label,
                     );
                 }
-                AppendMenuW(menu, 0x800, 0, null());
-                AppendMenuW(menu, 0x10, group_menu as usize, wide("Group by").as_ptr());
+                popup.add(menu, 0x800, 0, "");
+                popup.add(menu, 0x10, group_menu as usize, "Group by");
             }
         }
         let mut pt = POINT::default();
         GetCursorPos(&mut pt);
         let id = TrackPopupMenu(menu, 0x100 | 2, pt.x, pt.y, 0, self.hwnd, null());
-        DestroyMenu(menu);
+        drop(popup);
         if id > 0 {
             self.command(id as usize);
         }
     }
     unsafe fn background_menu(&mut self, pt: POINT) {
-        let menu = CreatePopupMenu();
+        let mut popup = popup::Popup::new(self.hwnd);
+        let menu = popup.root();
         if menu == 0 {
             return;
         }
@@ -1718,33 +1794,33 @@ impl App {
             if self.desktop_surface && matches!(id, ID_VIEW | ID_MORE) {
                 continue;
             }
-            AppendMenuW(menu, 0, id, wide(label).as_ptr());
+            popup.add(menu, 0, id, label);
         }
         if self.desktop_surface {
             let view = CreatePopupMenu();
             if view != 0 {
                 let (snap, auto) = desktop_layout::options();
-                AppendMenuW(
+                popup.add(
                     view,
                     if auto { 8 } else { 0 },
                     ID_DESKTOP_AUTO,
-                    wide("Auto arrange icons").as_ptr(),
+                    "Auto arrange icons",
                 );
-                AppendMenuW(
+                popup.add(
                     view,
                     if snap { 8 } else { 0 },
                     ID_DESKTOP_SNAP,
-                    wide("Align icons to grid").as_ptr(),
+                    "Align icons to grid",
                 );
-                AppendMenuW(view, 0x800, 0, null());
-                AppendMenuW(view, 0, ID_DESKTOP_ARRANGE, wide("Arrange now").as_ptr());
-                AppendMenuW(menu, 0x10, view as usize, wide("View").as_ptr());
+                popup.add(view, 0x800, 0, "");
+                popup.add(view, 0, ID_DESKTOP_ARRANGE, "Arrange now");
+                popup.add(menu, 0x10, view as usize, "View");
             }
-            AppendMenuW(menu, 0x800, 0, null());
-            AppendMenuW(menu, 0, ID_DESKTOP_WINDOW, wide("Close desktop").as_ptr());
+            popup.add(menu, 0x800, 0, "");
+            popup.add(menu, 0, ID_DESKTOP_WINDOW, "Close desktop");
         }
         let id = TrackPopupMenu(menu, 0x100 | 2, pt.x, pt.y, 0, self.hwnd, null());
-        DestroyMenu(menu);
+        drop(popup);
         if id > 0 {
             self.command(id as usize);
         }
@@ -1781,7 +1857,8 @@ impl App {
             self.select_path(&self.items[i as usize].path);
         }
         let paths = self.selected();
-        let menu = CreatePopupMenu();
+        let mut popup = popup::Popup::new(self.hwnd);
+        let menu = popup.root();
         if menu == 0 {
             return;
         }
@@ -1793,18 +1870,13 @@ impl App {
             (ID_DELETE, "Delete"),
             (ID_COPY_PATH, "Copy as path"),
         ] {
-            AppendMenuW(
-                menu,
-                if id == ID_OPEN { 0x1000 } else { 0 },
-                id,
-                wide(label).as_ptr(),
-            );
+            popup.add(menu, if id == ID_OPEN { 0x1000 } else { 0 }, id, label);
         }
-        AppendMenuW(menu, 0x800, 0, null());
-        AppendMenuW(menu, 0, ID_PROPS, wide("Properties").as_ptr());
-        AppendMenuW(menu, 0, ID_SHELL_MENU, wide("Show more options").as_ptr());
+        popup.add(menu, 0x800, 0, "");
+        popup.add(menu, 0, ID_PROPS, "Properties");
+        popup.add(menu, 0, ID_SHELL_MENU, "Show more options");
         let id = TrackPopupMenu(menu, 0x100 | 2, pt.x, pt.y, 0, self.hwnd, null());
-        DestroyMenu(menu);
+        drop(popup);
         if id == ID_SHELL_MENU as i32 {
             if !shell::context_menu(self.hwnd, &paths, pt) {
                 self.error("The system menu is unavailable for the selected items.");
@@ -1920,6 +1992,7 @@ impl App {
                     self.tabs[self.active].group = -1;
                 }
                 SendMessageW(self.list, 0x108e, view as WP, 0);
+                theme::attach_header(self.list);
                 self.save_view_and_render();
             }
             ID_GROUP_NONE | ID_GROUP_NAME | ID_GROUP_DATE | ID_GROUP_TYPE | ID_GROUP_SIZE => {
@@ -1939,6 +2012,7 @@ impl App {
                 self.hidden = !self.hidden;
                 self.reload();
             }
+            ID_DETAILS_TOOL => self.command(ID_DETAILS_PANE),
             ID_PREVIEW | ID_DETAILS_PANE => {
                 if id == ID_PREVIEW {
                     self.show_preview = !self.show_preview;
@@ -1953,6 +2027,10 @@ impl App {
                 }
                 self.layout();
                 self.update_panes();
+            }
+            ID_RESTORE_SESSION => {
+                self.session.restore = !self.session.restore;
+                self.persist_session();
             }
             ID_PIN => {
                 if let Some(p) = self
@@ -2265,11 +2343,35 @@ unsafe extern "system" fn wndproc(h: H, m: u32, w: WP, l: LP) -> LRESULT {
         list_data::display(l);
         return 0;
     }
+    if m == 0x002c && popup::measure(l) {
+        return 1;
+    }
+    if m == 0x002b && popup::draw(l) {
+        return 1;
+    }
     if m == 0x002b && ui::draw(l) {
         return 1;
     }
     if desktop::is_window(h) {
         match m {
+            0x007e => {
+                SetWindowPos(
+                    h,
+                    0,
+                    GetSystemMetrics(76),
+                    GetSystemMetrics(77),
+                    GetSystemMetrics(78),
+                    GetSystemMetrics(79),
+                    0x14,
+                );
+                PostMessageW(h, 0x8020, 0, 0);
+                return 0;
+            }
+            0x001a | 0x0015 | 0x031a => {
+                if theme::refresh() {
+                    taskbar::invalidate();
+                }
+            }
             0x000f => {
                 desktop::paint(h);
                 return 0;
@@ -2297,6 +2399,7 @@ unsafe extern "system" fn wndproc(h: H, m: u32, w: WP, l: LP) -> LRESULT {
                         }
                     }
                 }
+                taskbar::invalidate();
             }
             _ => (),
         }
@@ -2308,6 +2411,7 @@ unsafe extern "system" fn wndproc(h: H, m: u32, w: WP, l: LP) -> LRESULT {
         let p = GetWindowLongPtrW(h, -21) as *mut RefCell<App>;
         if !p.is_null() {
             if let Ok(mut a) = (*p).try_borrow_mut() {
+                a.persist_session();
                 a.drag.take();
                 a.preview_handler.take();
                 let list = a.list;
@@ -2324,6 +2428,10 @@ unsafe extern "system" fn wndproc(h: H, m: u32, w: WP, l: LP) -> LRESULT {
         if let Ok(mut a) = (*p).try_borrow_mut() {
             match m {
                 0x0005 => {
+                    a.layout();
+                    return 0;
+                }
+                0x8020 => {
                     a.layout();
                     return 0;
                 }
@@ -2428,7 +2536,8 @@ fn main() {
         theme::refresh();
         let _com = transfer::OleInitialize(null_mut());
         let args: Vec<_> = std::env::args_os().skip(1).collect();
-        let desktop_mode = args.first().is_some_and(|s| s == "--desktop");
+        let shell_host = args.first().is_some_and(|s| s == "--shell-host");
+        let desktop_mode = shell_host || args.first().is_some_and(|s| s == "--desktop");
         InitCommonControlsEx(&INITCOMMONCONTROLSEX {
             dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
             dwICC: 0x1 | 0x2 | 0x4 | 0x20 | 0x4000,
@@ -2491,9 +2600,25 @@ fn main() {
         let app = Box::new(RefCell::new(App::new(h)));
         let p = Box::into_raw(app);
         SetWindowLongPtrW(h, -21, p as LP);
+        (*p).borrow_mut().shell_host = shell_host;
+        if !desktop_mode && args.is_empty() {
+            (*p).borrow_mut().restore_tabs();
+        }
         (*p).borrow_mut().init(desktop_mode);
         if desktop_mode {
             (*p).borrow_mut().desktop_setup();
+            if shell_host {
+                if !taskbar::create(h) {
+                    MessageBoxW(
+                        h,
+                        wide("The taskbar could not be created.").as_ptr(),
+                        wide("Rust Explorer").as_ptr(),
+                        0x10,
+                    );
+                    PostMessageW(h, 0x10, 0, 0);
+                }
+                (*p).borrow().layout();
+            }
         } else if args.first().is_some_and(|s| s == "--shell") {
             if let Some(name) = args.get(1) {
                 (*p).borrow_mut()
@@ -2509,10 +2634,16 @@ fn main() {
             (*p).borrow().apply_theme();
         }
         ShowWindow(h, 1);
+        if shell_host && taskbar::owns_desktop() {
+            SetWindowPos(h, 1, 0, 0, 0, 0, 0x13);
+        }
         UpdateWindow(h);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, 0, 0, 0) > 0 {
             if matches!(msg.message, 0x100 | 0x104) {
+                if shell_host && taskbar::handle_key(&msg) {
+                    continue;
+                }
                 if let Ok(mut a) = (*p).try_borrow_mut() {
                     if a.key(msg.wParam as u32, msg.message == 0x104) {
                         continue;
@@ -2531,6 +2662,9 @@ fn main() {
         ui::shutdown();
         theme::shutdown();
         if desktop_mode {
+            if shell_host {
+                taskbar::shutdown();
+            }
             desktop::shutdown();
             desktop::set_window(0);
         }

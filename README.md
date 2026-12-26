@@ -1,6 +1,6 @@
 # Rust Explorer
 
-A native Windows file manager built in Rust using Win32 controls and public Shell APIs. It runs alongside Windows Explorer. The optional desktop window does not replace the Windows shell or taskbar.
+A native Windows file manager and experimental shell host built in Rust using Win32 controls and public Shell APIs. The host provides a desktop surface, taskbar, and application launcher. It does not automatically change the Windows shell.
 
 ## Requirements
 
@@ -15,9 +15,12 @@ cargo build --release
 cargo run --release
 cargo run --release -- "$env:PUBLIC\\Documents"
 cargo run --release -- --desktop
+cargo run --release -- --shell-host
 ```
 
-The release executable is `target/release/rust-explorer.exe`. Press Esc to close the separate desktop window. The extended tests use temporary files and Windows Search.
+The release executable is `target/release/rust-explorer.exe`. Press Esc to close the desktop or shell host. The extended tests use temporary files and Windows Search.
+
+The shell host is experimental. When run in an existing Windows session it runs alongside the current shell and may create an additional taskbar. Windows provides [Shell Launcher](https://learn.microsoft.com/en-us/windows/configuration/shell-launcher/) for supported editions and deployments. This project does not configure it. Full replacement requires validation in a separate Windows session or virtual machine.
 
 ## Features
 
@@ -26,6 +29,9 @@ The release executable is `target/release/rust-explorer.exe`. Press Esc to close
 - Shell namespace browsing, file operations, clipboard, and drag and drop
 - Thumbnails, preview and details panes, and Shell context menus
 - Separate desktop with movable icons, grid alignment, and saved positions
+- Shell host with a taskbar, window switching, show desktop, clock, and a searchable application launcher
+- Pin and unpin applications from the Rust launcher and taskbar
+- Tab session restoration and themed native popup menus
 - System light and dark app themes, with high contrast colors when enabled
 
 ## Packaging
@@ -34,7 +40,7 @@ Run `powershell -File scripts/package.ps1` to create a portable ZIP in `dist`. E
 
 ## Project status
 
-The interface and behavior are still being compared with Windows 11 Explorer. Modern context menus, folder templates, complete accessibility, and multi-monitor desktop behavior remain incomplete. See the [compatibility matrix](docs/compatibility.md) and [development plan](AGENTS.md).
+The interface and behavior are still being compared with Windows 11 Explorer. Notification area integration, system flyouts, Windows Start search, modern context menus, folder templates, complete accessibility, and multi-monitor shell behavior remain incomplete. See the [compatibility matrix](docs/compatibility.md) and [development plan](AGENTS.md).
 
 ## References
 
