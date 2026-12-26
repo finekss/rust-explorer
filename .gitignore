@@ -1,0 +1,36 @@
+# Publish only the source and documentation listed here.
+/*
+!/.gitignore
+!/Cargo.toml
+!/Cargo.lock
+!/build.rs
+!/app.manifest
+!/README.md
+!/AGENTS.md
+!/src/
+/src/*
+!/src/*.rs
+!/docs/
+/docs/*
+!/docs/compatibility.md
+!/scripts/
+/scripts/*
+!/scripts/package.ps1
+!/installer/
+/installer/*
+!/installer/RustExplorer.iss
+
+# Local Ghidra projects, supplied binaries, outputs, and machine-specific files.
+explorer/
+*.gpr
+*.rep/
+*.lock~
+*.exe
+*.pdb
+*.zip
+*.log
+.env*
+.vscode/
+.idea/
+target/
+dist/
